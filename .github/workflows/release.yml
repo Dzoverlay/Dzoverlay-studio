@@ -1,0 +1,55 @@
+# DZOverlay Studio 3.0 — release on version tag (v3.0.0, v3.0.1, ...).
+# Calls the Windows build as a reusable workflow with signing and
+# updater artifacts requested (they activate only when the matching
+# secrets exist; see docs/publish-signing-ar.md), then publishes a
+# GitHub Release with the NSIS installer, SHA256SUMS.txt,
+# build-manifest.json and the updater .sig when produced.
+name: Release (tag)
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Windows installer
+    uses: ./.github/workflows/windows.yml
+    with:
+      sign_installer: true
+      updater_artifacts: true
+    secrets: inherit
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download installer artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: DZOverlay-Studio-Windows-x64-NSIS
+          path: release-artifacts
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ needs.build.outputs.signed }}
+        run: |
+          notes="DZOverlay Studio ${GITHUB_REF_NAME} — Windows x64 NSIS installer."
+          if [ "$SIGNED" != "true" ]; then
+            notes="$notes
+
+          ملاحظة: هذا المثبّت غير موقّع بشهادة Authenticode بعد، فقد يعرض Windows تحذير SmartScreen. تحقق من SHA-256 مقابل SHA256SUMS.txt قبل التثبيت."
+          fi
+          gh release create "$GITHUB_REF_NAME" release-artifacts/* \
+            --repo "$GITHUB_REPOSITORY" --title "DZOverlay Studio $GITHUB_REF_NAME" \
+            --notes "$notes" \
+          || gh release upload "$GITHUB_REF_NAME" release-artifacts/* \
+               --repo "$GITHUB_REPOSITORY" --clobber
